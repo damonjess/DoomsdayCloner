@@ -30,6 +30,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -43,9 +44,40 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
-                DoomsdayDashboard()
+                val failure = DoomsdayClonerApp.initFailure
+                if (failure != null) {
+                    EngineErrorScreen(failure)
+                } else {
+                    DoomsdayDashboard()
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun EngineErrorScreen(message: String) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFF12141A))
+            .padding(24.dp),
+        verticalArrangement = Arrangement.Center
+    ) {
+        Text(
+            text = "Launcher engine failed to start",
+            fontSize = 20.sp,
+            fontWeight = FontWeight.Bold,
+            color = Color(0xFFEF5350)
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+        Text(text = message, fontSize = 13.sp, color = Color.White)
+        Spacer(modifier = Modifier.height(16.dp))
+        Text(
+            text = "Slots cannot start until this is fixed. Full stack trace is logged under the DoomsdayCloner tag.",
+            fontSize = 12.sp,
+            color = Color(0xFFB0BEC5)
+        )
     }
 }
 
@@ -283,12 +315,12 @@ private fun SlotCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
+                .padding(horizontal = 12.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
-                    .size(48.dp)
+                    .size(44.dp)
                     .clip(CircleShape)
                     .background(if (slot.isCloned) Color(0xFFD32F2F) else Color(0xFF37474F)),
                 contentAlignment = Alignment.Center
@@ -309,39 +341,81 @@ private fun SlotCard(
                 }
             }
 
-            Spacer(modifier = Modifier.width(14.dp))
+            Spacer(modifier = Modifier.width(12.dp))
 
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = slot.name,
-                    fontSize = 17.sp,
+                    fontSize = 16.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = Color.White
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = when {
-                        isBusy -> "Initializing sandbox..."
-                        slot.isCloned -> "Ready • Tap to launch"
-                        else -> "Not set up yet • Tap to clone"
+                        isBusy -> "Initializing..."
+                        slot.isCloned -> "Ready • Launch"
+                        else -> "Not set up • Tap to clone"
                     },
-                    fontSize = 12.sp,
-                    color = if (slot.isCloned) Color(0xFF81C784) else Color(0xFFB0BEC5)
+                    fontSize = 11.sp,
+                    color = if (slot.isCloned) Color(0xFF81C784) else Color(0xFFB0BEC5),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
 
-            IconButton(onClick = onRename, enabled = enabled) {
-                Icon(Icons.Default.Edit, contentDescription = "Rename", tint = Color(0xFFB0BEC5))
+            // Four 48dp icon buttons were squeezing the title to a few characters,
+            // so the actions use a compact 36dp touch target.
+            IconButton(
+                onClick = onRename,
+                enabled = enabled,
+                modifier = Modifier.size(32.dp)
+            ) {
+                Icon(
+                    Icons.Default.Edit,
+                    contentDescription = "Rename",
+                    tint = Color(0xFFB0BEC5),
+                    modifier = Modifier.size(20.dp)
+                )
             }
             if (slot.isCloned) {
-                IconButton(onClick = onSyncUpdate, enabled = enabled) {
-                    Icon(Icons.Default.Sync, contentDescription = "Sync Game Update", tint = Color(0xFF64B5F6))
+                IconButton(
+                    onClick = onSyncUpdate,
+                    enabled = enabled,
+                    modifier = Modifier.size(32.dp)
+                ) {
+                    Icon(
+                        Icons.Default.Sync,
+                        contentDescription = "Sync Game Update",
+                        tint = Color(0xFF64B5F6),
+                        modifier = Modifier.size(20.dp)
+                    )
                 }
             }
-            IconButton(onClick = onPin, enabled = enabled) {
-                Icon(Icons.Default.PushPin, contentDescription = "Pin to Home Screen", tint = Color(0xFFFFB74D))
+            IconButton(
+                onClick = onPin,
+                enabled = enabled,
+                modifier = Modifier.size(32.dp)
+            ) {
+                Icon(
+                    Icons.Default.PushPin,
+                    contentDescription = "Pin to Home Screen",
+                    tint = Color(0xFFFFB74D),
+                    modifier = Modifier.size(20.dp)
+                )
             }
-            IconButton(onClick = onLaunch, enabled = enabled) {
-                Icon(Icons.Default.PlayArrow, contentDescription = "Launch", tint = Color(0xFF81C784))
+            IconButton(
+                onClick = onLaunch,
+                enabled = enabled,
+                modifier = Modifier.size(32.dp)
+            ) {
+                Icon(
+                    Icons.Default.PlayArrow,
+                    contentDescription = "Launch",
+                    tint = Color(0xFF81C784),
+                    modifier = Modifier.size(20.dp)
+                )
             }
         }
     }

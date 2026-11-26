@@ -120,7 +120,10 @@ object AccountManager {
         return try {
             val installed = BlackBoxCore.get().getInstalledApplications(0, userId)
             installed.any { it.packageName == TARGET_PACKAGE }
-        } catch (_: Exception) {
+        } catch (t: Throwable) {
+            // Swallowing this used to make an engine failure look like "slot not cloned",
+            // which silently triggered a reinstall. Keep the slot state but log loudly.
+            Log.e(TAG, "Could not query installed apps for slot $userId", t)
             false
         }
     }
