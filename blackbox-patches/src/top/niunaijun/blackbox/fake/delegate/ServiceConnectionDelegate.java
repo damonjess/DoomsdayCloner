@@ -1,11 +1,10 @@
 package top.niunaijun.blackbox.fake.delegate;
 
+import android.app.IBinderSession;
 import android.app.IServiceConnection;
 import android.content.ComponentName;
 import android.content.Intent;
-import android.os.Build;
 import android.os.IBinder;
-import android.os.IBinderSession;
 import android.os.RemoteException;
 
 import java.util.HashMap;
@@ -58,14 +57,14 @@ public class ServiceConnectionDelegate extends IServiceConnection.Stub {
 
     /**
      * Android 17 replaced the callback with a four-argument version that carries an
-     * IBinderSession. Without this override the platform Stub raises AbstractMethodError
-     * on a binder thread and the virtualised game aborts with SIGABRT.
+     * android.app.IBinderSession. Without this override the platform Stub raises
+     * AbstractMethodError on a binder thread.
      */
     // Not annotated @Override: the compile-time AIDL stub predates Android 17, but the
     // runtime superclass is the platform Stub, which dispatches to exactly this descriptor.
     public void connected(ComponentName name, IBinder service, IBinderSession session, boolean dead)
             throws RemoteException {
-        if (Build.VERSION.SDK_INT >= 37) {
+        if (BRIServiceConnectionSessionO.get(mConn)._check_connected(mComponentName, service, session, dead) != null) {
             BRIServiceConnectionSessionO.get(mConn).connected(mComponentName, service, session, dead);
         } else {
             connected(name, service, dead);

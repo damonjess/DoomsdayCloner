@@ -1,38 +1,59 @@
 # Bcore (BlackBox) Android 17 patch
 
 `app/libs/Bcore-release.aar` is **not** a stock build. It is built from
-[ALEX5402/NewBlackbox](https://github.com/ALEX5402/NewBlackbox) with the patch below,
-because the stock AAR aborts every virtualised game on Android 17:
+[ALEX5402/NewBlackbox](https://github.com/ALEX5402/NewBlackbox) with the patches below to fix
+three Android 17 (API 37) and early-startup bugs that prevented *Doomsday: Last Survivors*
+(`com.igg.android.doomsdaylastsurvivors`) from loading past its initial splash screen:
 
-```
-signal 6 (SIGABRT)
-Abort message: 'Uncaught exception in TransactionCompletedListener.
-java.lang.AbstractMethodError: abstract method
-"void android.app.IServiceConnection.connected(android.content.ComponentName,
- android.os.IBinder, android.app.IBinderSession, boolean)"
-on receiver java.lang.Class<top.niunaijun.blackbox.fake.delegate.ServiceConnectionDelegate>'
-    at android.app.IServiceConnection$Stub.onTransact(IServiceConnection.java:90)
-```
+1. **`PackageInfoList` return-type mismatch on Android 17 (`IPackageManager.getInstalledPackages`)**
+   - On Android 17, `IPackageManager.getInstalledPackages(long flags, int userId)` was changed to
+     return `android.content.pm.PackageInfoList` (a `final` subclass of `android.content.pm.ParceledListSlice`)
+     instead of `ParceledListSlice`.
+   - When the game ran `IGGSdkLogin:QuickLogin` -> `GooglePGSManager.GetGooglePGSAuthenticationProfile`
+     -> `GPCGooglePGSHelper.hasInstalled` -> `ApplicationPackageManager.getInstalledPackages`,
+     Bcore's `IPackageManagerProxy$GetInstalledPackages` returned a plain `ParceledListSlice`,
+     causing `$Proxy.getInstalledPackages` to throw:
+     ```
+     java.lang.ClassCastException: Couldn't convert result of type
+     android.content.pm.ParceledListSlice to android.content.pm.PackageInfoList
+     ```
+     This uncaught exception aborted the Unity `QuickLogin` flow on the main thread, leaving the
+     game permanently stuck on the initial loading screen (`Ver: 1.63.0`).
+   - Fixed in `ParceledListSliceCompat`, `ClassInvocationStub`, and `IPackageManagerProxy` by
+     checking if the hooked method's return type is a `ParceledListSlice` subclass (such as
+     `PackageInfoList`) and instantiating that subclass via its `(List)` constructor.
 
-Android 17 added an `IBinderSession` parameter to the `IServiceConnection` callback. The
-platform `Stub.onTransact` dispatches the four-argument transaction, the old delegate only
-implemented the three-argument one, so the binder thread raises `AbstractMethodError` and
-the sandboxed process kills itself.
+2. **`android.app.IBinderSession` package in `IServiceConnection.connected` on Android 17**
+   - Android 17 changed `android.app.IServiceConnection.connected` to the 4-argument signature:
+     `void connected(ComponentName, IBinder, android.app.IBinderSession, boolean)`.
+   - The previous compile-time stub placed `IBinderSession` in `android.os.IBinderSession` instead
+     of `android.app.IBinderSession`, so the method descriptor on `ServiceConnectionDelegate` did
+     not match the platform `IServiceConnection$Stub.onTransact` dispatch and every bound service
+     callback threw `AbstractMethodError` on the binder thread.
+   - Fixed by moving the compile-time stub to `android.app.IBinderSession` and updating
+     `ServiceConnectionDelegate` and `IServiceConnectionSessionO`.
+
+3. **Null `BActivityThread.getApplication()` in `IActivityManagerProxy$BroadcastIntent` & `InnerReceiverDelegate`**
+   - During `LoadedApk.makeApplication`, the game's `BwbxUtil` spawns a background thread inside
+     `attachBaseContext()` that calls `Context.sendBroadcast()` (`BwbxUtil.sendDownloadProportionInfo`)
+     before `makeApplication()` returns and assigns `mInitialApplication`.
+   - `IActivityManagerProxy$BroadcastIntent.hook` called `BActivityThread.getApplication().getClassLoader()`
+     without a null check, throwing `NullPointerException`.
+   - Fixed by falling back to `BlackBoxCore.getContext().getClassLoader()` when
+     `BActivityThread.getApplication()` is `null`.
 
 ## Files
 
 | File | Change |
 | --- | --- |
-| `src/top/niunaijun/blackbox/fake/delegate/ServiceConnectionDelegate.java` | adds `connected(ComponentName, IBinder, IBinderSession, boolean)` and forwards it, falling back to the old path below API 37 |
-| `src/black/android/app/IServiceConnectionSessionO.java` | new black-reflection stub for the four-argument method (kept separate so name+parameter resolution stays unambiguous) |
-| `src/android/os/IBinderSession.java` | compile-time stub for the `@hide` platform type; the boot classpath supplies the real class at runtime |
-
-`android.os.IBinderSession` is hidden, so it is not in `android.jar`; the stub exists only so
-the override compiles, and is shadowed by the framework on device.
-
-The delegate's new method is intentionally **not** annotated `@Override`: the compile-time
-`android.app.IServiceConnection` comes from Bcore's own AIDL and predates Android 17, but at
-runtime the superclass is the platform `Stub`, which is satisfied by the matching descriptor.
+| `src/top/niunaijun/blackbox/utils/compat/ParceledListSliceCompat.java` | adds `create(Method, List)` and `coerceReturnType(Method, Object)` to instantiate `ParceledListSlice` subclasses such as `android.content.pm.PackageInfoList` on Android 17 |
+| `src/top/niunaijun/blackbox/fake/hook/ClassInvocationStub.java` | passes hook return values through `ParceledListSliceCompat.coerceReturnType(method, result)` |
+| `src/top/niunaijun/blackbox/fake/service/IPackageManagerProxy.java` | uses `ParceledListSliceCompat.create(method, list)` in `GetInstalledPackages` and `GetInstalledApplications` |
+| `src/top/niunaijun/blackbox/fake/service/IActivityManagerProxy.java` | guards `BActivityThread.getApplication()` against `null` in `BroadcastIntent.hook` |
+| `src/top/niunaijun/blackbox/fake/delegate/InnerReceiverDelegate.java` | guards `BlackBoxCore.getApplication()` against `null` in `performReceive` |
+| `src/top/niunaijun/blackbox/fake/delegate/ServiceConnectionDelegate.java` | implements `connected(ComponentName, IBinder, android.app.IBinderSession, boolean)` and forwards via `BRIServiceConnectionSessionO` |
+| `src/black/android/app/IServiceConnectionSessionO.java` | black-reflection interface for 4-arg `IServiceConnection.connected` using `android.app.IBinderSession` |
+| `src/android/app/IBinderSession.java` | compile-time stub for the `@hide` platform `android.app.IBinderSession` interface |
 
 ## Rebuild
 
@@ -58,21 +79,5 @@ JAVA_HOME=/path/to/jdk21 ANDROID_HOME=/path/to/sdk ./gradlew :Bcore:assembleRele
 
 # 5. Bcore's project deps are not bundled into the AAR, so merge them into classes.jar
 #    (black-reflection.jar from black-reflection/build/libs, FreeReflection from the
-#    Gradle cache), then repack the .aar
+#    Gradle cache), then repack the .aar and copy to app/libs/Bcore-release.aar
 ```
-
-Step 5 result is copied over `app/libs/Bcore-release.aar`.
-
-## Verified
-
-Compiled class contains all three callbacks:
-
-```
-public void connected(android.content.ComponentName, android.os.IBinder);
-public void connected(android.content.ComponentName, android.os.IBinder, android.os.IBinderSession, boolean);
-public void connected(android.content.ComponentName, android.os.IBinder, boolean);
-```
-
-On the Honor BKQ-N49 (Android 17) the `IServiceConnection.connected` crash count in
-`dumpsys dropbox` stayed at 167 across a full launch after the patch, and the clone no
-longer SIGABRTs on service binding.
