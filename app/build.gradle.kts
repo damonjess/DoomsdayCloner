@@ -12,9 +12,8 @@ android {
     defaultConfig {
         applicationId = "com.custom.doomsdaycloner"
         minSdk = 26
-        // 34 so the app can be granted "All files access", which the sandbox needs
-        // to read Doomsday's shared assets from external storage
-        targetSdk = 34
+        // Downgrading targetSdk to 28 for maximum Bcore (NewBlackbox) compatibility with games
+        targetSdk = 28
         versionCode = 1
         versionName = "1.0"
 

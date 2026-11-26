@@ -11,9 +11,9 @@ class DoomsdayClonerApp : Application() {
         super.attachBaseContext(base)
         try {
             BlackBoxCore.get().doAttachBaseContext(base, object : ClientConfiguration() {
-                override fun getHostPackageName(): String {
-                    return base.packageName
-                }
+                override fun getHostPackageName(): String = base.packageName
+                override fun isHideRoot(): Boolean = true
+                override fun isEnableDaemonService(): Boolean = true
             })
         } catch (e: Exception) {
             e.printStackTrace()

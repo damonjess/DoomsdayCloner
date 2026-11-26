@@ -3,15 +3,15 @@ package com.custom.doomsdaycloner
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
-import android.os.Build
-import android.os.Environment
-import android.provider.Settings
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Typeface
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.Settings
 import android.widget.Toast
 import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
@@ -19,6 +19,7 @@ import androidx.core.graphics.drawable.IconCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import top.niunaijun.blackbox.BlackBoxCore
+import java.io.File
 
 data class AccountSlot(
     val userId: Int,
@@ -27,12 +28,26 @@ data class AccountSlot(
 )
 
 object AccountManager {
-    // Global Play Store package name (use "com.igg.android.doomsdaylastsurvivorsvn" for VN edition)
     const val TARGET_PACKAGE = "com.igg.android.doomsdaylastsurvivors"
     private const val PREFS_NAME = "doomsday_slots_prefs"
+    private const val MERGED_APK_NAME = "doomsday_merged.apk"
     const val SLOT_COUNT = 5
 
+    /**
+     * Checks app-private external storage first (zero permissions needed),
+     * then /sdcard/Download/doomsday_merged.apk.
+     */
+    fun findMergedApk(): File? {
+        val extRoot = Environment.getExternalStorageDirectory()
+        val candidates = listOf(
+            File(extRoot, "Android/data/com.custom.doomsdaycloner/files/$MERGED_APK_NAME"),
+            File(extRoot, "Download/$MERGED_APK_NAME")
+        )
+        return candidates.firstOrNull { it.exists() && it.isFile && it.length() > 0L }
+    }
+
     fun isBaseGameInstalled(context: Context): Boolean {
+        if (findMergedApk() != null) return true
         return try {
             context.packageManager.getPackageInfo(TARGET_PACKAGE, 0)
             true
@@ -55,17 +70,10 @@ object AccountManager {
             .apply()
     }
 
-    /**
-     * True when the app may read the whole of shared storage. Required by the virtual
-     * engine so a cloned game can open its shared asset files.
-     */
     fun hasAllFilesAccess(): Boolean {
         return Build.VERSION.SDK_INT < Build.VERSION_CODES.R || Environment.isExternalStorageManager()
     }
 
-    /**
-     * Opens the system "All files access" screen for this app.
-     */
     fun requestAllFilesAccess(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
         val appSettings = Intent(
@@ -101,19 +109,34 @@ object AccountManager {
         }
     }
 
+    private fun installIntoSlot(userId: Int): Result<Unit> {
+        val mergedApk = findMergedApk()
+        val installResult = if (mergedApk != null) {
+            BlackBoxCore.get().installPackageAsUser(mergedApk, userId)
+        } else {
+            BlackBoxCore.get().installPackageAsUser(TARGET_PACKAGE, userId)
+        }
+        return if (installResult.success) {
+            Result.success(Unit)
+        } else {
+            val sourceLabel = mergedApk?.name ?: TARGET_PACKAGE
+            Result.failure(
+                IllegalStateException(
+                    installResult.msg ?: "Failed to install $sourceLabel into slot ${userId + 1}"
+                )
+            )
+        }
+    }
+
     /**
-     * Clones Doomsday into the given userId sandbox if needed, then launches it.
+     * Installs from doomsday_merged.apk (if present) or the installed package, then launches.
+     * Note: Installing a ~1.3 GB merged APK takes 15-30 seconds the first time.
      */
     suspend fun setupAndLaunch(userId: Int): Result<Unit> = withContext(Dispatchers.IO) {
         try {
             if (!isSlotCloned(userId)) {
-                val installResult = BlackBoxCore.get().installPackageAsUser(TARGET_PACKAGE, userId)
-                // Note: Depending on your Bcore.aar build, this field is either .success or .isSuccess()
-                if (!installResult.success) {
-                    return@withContext Result.failure(
-                        IllegalStateException(installResult.msg ?: "Failed to clone app into slot ${userId + 1}")
-                    )
-                }
+                val installRes = installIntoSlot(userId)
+                if (installRes.isFailure) return@withContext installRes
             }
             val launched = BlackBoxCore.get().launchApk(TARGET_PACKAGE, userId)
             if (launched) {
@@ -127,22 +150,16 @@ object AccountManager {
     }
 
     /**
-     * Re-syncs the cloned slot with the latest Play Store APK after a game update
-     * without wiping your account login.
+     * Re-installs from doomsday_merged.apk (or Play Store package) without wiping saved logins.
      */
     suspend fun updateClone(userId: Int): Result<Unit> = withContext(Dispatchers.IO) {
         try {
-            val result = BlackBoxCore.get().installPackageAsUser(TARGET_PACKAGE, userId)
-            if (result.success) Result.success(Unit)
-            else Result.failure(IllegalStateException(result.msg ?: "Update failed"))
+            installIntoSlot(userId)
         } catch (e: Exception) {
             Result.failure(e)
         }
     }
 
-    /**
-     * Pins a direct 1-tap icon for this specific account onto the Android Home Screen.
-     */
     fun pinSlotToHomeScreen(context: Context, slot: AccountSlot) {
         if (!ShortcutManagerCompat.isRequestPinShortcutSupported(context)) {
             Toast.makeText(context, "Your home launcher doesn't support pinned shortcuts", Toast.LENGTH_LONG).show()
@@ -172,7 +189,6 @@ object AccountManager {
         val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
 
-        // Draw the real Doomsday app icon as the base
         val drawable = try {
             context.packageManager.getApplicationIcon(TARGET_PACKAGE)
         } catch (_: Exception) {
@@ -181,7 +197,6 @@ object AccountManager {
         drawable.setBounds(0, 0, size, size)
         drawable.draw(canvas)
 
-        // Draw a high-contrast numbered badge in the bottom-right corner
         val badgeRadius = 42f
         val cx = size - badgeRadius - 8f
         val cy = size - badgeRadius - 8f
