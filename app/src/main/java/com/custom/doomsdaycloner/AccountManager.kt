@@ -11,6 +11,7 @@ import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.util.Log
 import android.provider.Settings
 import android.widget.Toast
 import androidx.core.content.pm.ShortcutInfoCompat
@@ -32,6 +33,7 @@ object AccountManager {
     private const val PREFS_NAME = "doomsday_slots_prefs"
     private const val MERGED_APK_NAME = "doomsday_merged.apk"
     const val SLOT_COUNT = 5
+    private const val TAG = "DoomsdayCloner"
 
     /**
      * Checks app-private external storage first (zero permissions needed),
@@ -44,6 +46,30 @@ object AccountManager {
             File(extRoot, "Download/$MERGED_APK_NAME")
         )
         return candidates.firstOrNull { it.exists() && it.isFile && it.length() > 0L }
+    }
+
+    /**
+     * Returns a human-readable warning if the clone would be built from an incomplete source
+     * (e.g. the Play Store copy is split into several APKs but only base.apk gets cloned,
+     * or the merged APK exists but can't be read yet). Null means the source looks fine.
+     */
+    fun sourceWarning(context: Context): String? {
+        if (findMergedApk() != null) return null
+        if (!hasAllFilesAccess()) {
+            return "Can't look for doomsday_merged.apk in Download until all-files access is granted. " +
+                "Until then the clone is built from the installed game only."
+        }
+        return try {
+            val info = context.packageManager.getApplicationInfo(TARGET_PACKAGE, 0)
+            val splits = info.splitSourceDirs
+            if (splits != null && splits.isNotEmpty()) {
+                "The installed game is split into ${splits.size + 1} APKs. Cloning it directly only copies " +
+                    "the base APK, so assets/libs can be missing and loading can hang. " +
+                    "Put doomsday_merged.apk in Download, then tap Sync on each slot."
+            } else null
+        } catch (_: PackageManager.NameNotFoundException) {
+            null
+        }
     }
 
     fun isBaseGameInstalled(context: Context): Boolean {
@@ -111,6 +137,8 @@ object AccountManager {
 
     private fun installIntoSlot(userId: Int): Result<Unit> {
         val mergedApk = findMergedApk()
+        Log.i(TAG, "Installing into slot $userId from " +
+            (mergedApk?.let { "${it.absolutePath} (${it.length() / (1024 * 1024)} MB)" } ?: "installed package $TARGET_PACKAGE (base APK only)"))
         val installResult = if (mergedApk != null) {
             BlackBoxCore.get().installPackageAsUser(mergedApk, userId)
         } else {
@@ -138,6 +166,7 @@ object AccountManager {
                 val installRes = installIntoSlot(userId)
                 if (installRes.isFailure) return@withContext installRes
             }
+            Log.i(TAG, "Launching $TARGET_PACKAGE in slot $userId")
             val launched = BlackBoxCore.get().launchApk(TARGET_PACKAGE, userId)
             if (launched) {
                 Result.success(Unit)

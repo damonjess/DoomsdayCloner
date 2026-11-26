@@ -1,9 +1,15 @@
 package com.custom.doomsdaycloner
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -54,10 +60,34 @@ fun DoomsdayDashboard() {
     var slots by remember { mutableStateOf<List<AccountSlot>>(emptyList()) }
     var busySlotId by remember { mutableStateOf<Int?>(null) }
     var editingSlot by remember { mutableStateOf<AccountSlot?>(null) }
+    var sourceWarning by remember { mutableStateOf(AccountManager.sourceWarning(context)) }
+
+    // The cloned game runs under this app's identity, so the game's permission checks
+    // (notifications, media) are answered by what THIS app has been granted.
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { }
+    LaunchedEffect(Unit) {
+        val wanted = buildList {
+            if (Build.VERSION.SDK_INT >= 33) {
+                add(Manifest.permission.POST_NOTIFICATIONS)
+                add(Manifest.permission.READ_MEDIA_IMAGES)
+                add(Manifest.permission.READ_MEDIA_VIDEO)
+                add(Manifest.permission.READ_MEDIA_AUDIO)
+            } else {
+                add(Manifest.permission.READ_EXTERNAL_STORAGE)
+                add(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            }
+        }.filter {
+            ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED
+        }
+        if (wanted.isNotEmpty()) permissionLauncher.launch(wanted.toTypedArray())
+    }
 
     fun refreshSlots() {
         scope.launch {
             baseInstalled = AccountManager.isBaseGameInstalled(context)
+            sourceWarning = AccountManager.sourceWarning(context)
             slots = withContext(Dispatchers.IO) { AccountManager.loadAllSlots(context) }
         }
     }
@@ -139,6 +169,26 @@ fun DoomsdayDashboard() {
                         Button(onClick = { AccountManager.requestAllFilesAccess(context) }) {
                             Text("Allow all files access")
                         }
+                    }
+                }
+            }
+
+            if (baseInstalled && sourceWarning != null) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFF3B1F1F)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 8.dp)
+                ) {
+                    Column(modifier = Modifier.padding(14.dp)) {
+                        Text(
+                            text = "Clone source may be incomplete",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFFEF9A9A)
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(text = sourceWarning!!, fontSize = 13.sp, color = Color.White)
                     }
                 }
             }
