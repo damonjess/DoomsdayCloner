@@ -52,17 +52,24 @@ unzip -q "$AAR" -d "$WORK/aar"
 "$JAVAC" -source 8 -target 8 -nowarn -bootclasspath "$ANDROID_JAR" \
     -cp "$WORK/aar/classes.jar" -d "$WORK/out" \
     "$ROOT/blackbox-patches/src/top/niunaijun/blackbox/fake/service/IPackageManagerProxy.java" \
-    "$ROOT/blackbox-patches/hooks/IActivityManagerProxy.java"
+    "$ROOT/blackbox-patches/hooks/IActivityManagerProxy.java" \
+    "$ROOT/blackbox-patches/hooks/IPermissionManagerProxy.java" \
+    "$ROOT/blackbox-patches/hooks/NetworkPermissionCompat.java"
 
 # 2. Swap in the new classes. The ActivityManager hook is a single inner class the proxy
 #    discovers through @ProxyMethod, so the rest of that proxy stays exactly as shipped.
 SERVICE=top/niunaijun/blackbox/fake/service
 (cd "$WORK/aar" && zip -q -d classes.jar \
     "$SERVICE/IPackageManagerProxy*.class" \
-    "$SERVICE/IActivityManagerProxy\$checkPermission.class")
+    "$SERVICE/IActivityManagerProxy\$checkPermission.class" \
+    "$SERVICE/IPermissionManagerProxy*.class" \
+    "$SERVICE/NetworkPermissionCompat.class")
 # zip's own wildcard handling silently skips names, so pass the compiled classes explicitly.
 (cd "$WORK/out" && find "$SERVICE" -maxdepth 1 \
-    \( -name 'IPackageManagerProxy*.class' -o -name 'IActivityManagerProxy\$checkPermission.class' \) \
+    \( -name 'IPackageManagerProxy*.class' \
+       -o -name 'IActivityManagerProxy\$checkPermission.class' \
+       -o -name 'IPermissionManagerProxy*.class' \
+       -o -name 'NetworkPermissionCompat.class' \) \
     -print | zip -q "$WORK/aar/classes.jar" -@)
 
 # 3. Repack the AAR around the patched classes.jar.
@@ -71,9 +78,19 @@ cp "$WORK/patched.aar" "$AAR"
 
 # 4. Fail loudly if the marker strings are missing from the shipped bytecode.
 unzip -p "$AAR" classes.jar > "$WORK/verify.jar"
-for probe in "IPackageManagerProxy\$CheckSelfPermission.class" "IActivityManagerProxy\$checkPermission.class"; do
-    unzip -p "$WORK/verify.jar" "$SERVICE/$probe" | strings | grep -qi "granting INTERNET" \
-        || { echo "error: $probe does not contain the INTERNET grant" >&2; exit 1; }
-done
+verify_marker() {
+    local class=$1 marker=$2 found
+    # Capture first: grep -q would exit early and pipefail would turn that SIGPIPE into a failure.
+    found=$(unzip -p "$WORK/verify.jar" "$SERVICE/$class" | strings)
+    case "$found" in
+        *"$marker"*) ;;
+        *) echo "error: $class does not contain the INTERNET grant ($marker)" >&2; exit 1 ;;
+    esac
+}
+verify_marker "IPackageManagerProxy.class" "isTargetNetworkPermission"
+verify_marker "IPackageManagerProxy\$CheckSelfPermission.class" "access\$000"
+verify_marker "IActivityManagerProxy\$checkPermission.class" "INTERNET"
+verify_marker "IPermissionManagerProxy\$CheckPermission.class" "checkPermission"
+verify_marker "IPermissionManagerProxy.class" "android.permission.INTERNET"
 
 echo "patched $AAR ($(stat -c %s "$AAR") bytes)"

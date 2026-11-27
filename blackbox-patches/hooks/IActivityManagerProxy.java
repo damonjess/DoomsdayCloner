@@ -8,6 +8,7 @@ import java.lang.reflect.Method;
 import top.niunaijun.blackbox.app.BActivityThread;
 import top.niunaijun.blackbox.fake.hook.MethodHook;
 import top.niunaijun.blackbox.fake.hook.ProxyMethod;
+import top.niunaijun.blackbox.fake.hook.ProxyMethods;
 import top.niunaijun.blackbox.utils.MethodParameterUtils;
 import top.niunaijun.blackbox.utils.Slog;
 
@@ -21,34 +22,38 @@ import top.niunaijun.blackbox.utils.Slog;
  * it through the {@link ProxyMethod} annotation exactly like the original inner class.
  *
  * <p>The enclosing class is only a compile-time shell: {@code apply-to-aar.sh} copies just the
- * {@code IActivityManagerProxy$checkPermission.class} produced here, never this outer class.
+ * {@code IActivityManagerProxy$checkPermission.class} produced here, never this outer class. All
+ * state and helpers therefore live inside the inner class; touching a private member of the shell
+ * would compile to a synthetic accessor that the stock outer class does not contain.
  */
 public class IActivityManagerProxy {
-    private static final String TAG = "ActivityManagerStub";
-    private static boolean sLoggedEntry;
 
+    /**
+     * Android 14+ asks ActivityManager here instead of {@code checkPermission}: the framework's
+     * {@code PermissionManager.checkPermissionUncached} calls
+     * {@code ActivityManager.checkPermissionForDevice(permission, pid, uid, deviceId)}.
+     *
+     * <p>Both names ride on this one class because the engine discovers hooks through
+     * {@code getClass().getDeclaredClasses()} of the stock outer class, whose InnerClasses table
+     * lists only the original inner classes; a brand-new nested class would never be scanned.
+     */
     @ProxyMethod("checkPermission")
+    @ProxyMethods({"checkPermissionForDevice"})
     public static class checkPermission extends MethodHook {
-        static {
-            Slog.e(TAG, "checkPermission hook instantiated");
-        }
+        private static final String TAG = "ActivityManagerStub";
 
         @Override
         public Object hook(Object who, Method method, Object[] args) throws Throwable {
-            MethodParameterUtils.replaceLastUid(args);
-            String permission = (String) args[0];
-
-            if (!sLoggedEntry) {
-                sLoggedEntry = true;
-                Slog.e(TAG, "checkPermission hook active, first permission=" + permission
-                        + " pkg=" + BActivityThread.getAppPackageName());
+            if ("checkPermission".equals(method.getName())) {
+                MethodParameterUtils.replaceLastUid(args);
             }
+            String permission = (String) args[0];
 
             // The clone runs in the host process, whose own INTERNET permission is already granted
             // at the kernel level, so reporting it granted here adds no new capability. WebView reads
             // this via Context.checkPermission and otherwise enables cache-only mode (ERR_CACHE_MISS).
             if (Manifest.permission.INTERNET.equals(permission)) {
-                Slog.e(TAG, "checkPermission: granting INTERNET to " + BActivityThread.getAppPackageName());
+                Slog.d(TAG, "granting INTERNET to " + BActivityThread.getAppPackageName());
                 return PackageManager.PERMISSION_GRANTED;
             }
 
@@ -69,46 +74,46 @@ public class IActivityManagerProxy {
 
             return method.invoke(who, args);
         }
-    }
 
-    private static boolean isStorageOrMediaPermission(String permission) {
-        if (permission == null) return false;
+        private static boolean isStorageOrMediaPermission(String permission) {
+            if (permission == null) return false;
 
-        if (permission.equals(Manifest.permission.READ_EXTERNAL_STORAGE)
-                || permission.equals(Manifest.permission.WRITE_EXTERNAL_STORAGE)) {
-            return true;
+            if (permission.equals(Manifest.permission.READ_EXTERNAL_STORAGE)
+                    || permission.equals(Manifest.permission.WRITE_EXTERNAL_STORAGE)) {
+                return true;
+            }
+
+            if (permission.equals(Manifest.permission.READ_MEDIA_AUDIO)
+                    || permission.equals(Manifest.permission.READ_MEDIA_VIDEO)
+                    || permission.equals(Manifest.permission.READ_MEDIA_IMAGES)
+                    || permission.equals("android.permission.READ_MEDIA_VISUAL")
+                    || permission.equals("android.permission.READ_MEDIA_AURAL")
+                    || permission.equals(Manifest.permission.ACCESS_MEDIA_LOCATION)) {
+                return true;
+            }
+
+            return permission.equals("android.permission.READ_MEDIA_AUDIO_USER_SELECTED")
+                    || permission.equals("android.permission.READ_MEDIA_VIDEO_USER_SELECTED")
+                    || permission.equals("android.permission.READ_MEDIA_IMAGES_USER_SELECTED")
+                    || permission.equals("android.permission.READ_MEDIA_VISUAL_USER_SELECTED")
+                    || permission.equals("android.permission.READ_MEDIA_AURAL_USER_SELECTED");
         }
 
-        if (permission.equals(Manifest.permission.READ_MEDIA_AUDIO)
-                || permission.equals(Manifest.permission.READ_MEDIA_VIDEO)
-                || permission.equals(Manifest.permission.READ_MEDIA_IMAGES)
-                || permission.equals("android.permission.READ_MEDIA_VISUAL")
-                || permission.equals("android.permission.READ_MEDIA_AURAL")
-                || permission.equals(Manifest.permission.ACCESS_MEDIA_LOCATION)) {
-            return true;
+        private static boolean isAudioPermission(String permission) {
+            if (permission == null) return false;
+            return permission.equals(Manifest.permission.RECORD_AUDIO)
+                    || permission.equals(Manifest.permission.CAPTURE_AUDIO_OUTPUT)
+                    || permission.equals(Manifest.permission.MODIFY_AUDIO_SETTINGS)
+                    || permission.equals("android.permission.FOREGROUND_SERVICE_MICROPHONE")
+                    || permission.equals("android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION")
+                    || permission.equals("android.permission.FOREGROUND_SERVICE_CAMERA")
+                    || permission.equals("android.permission.FOREGROUND_SERVICE_LOCATION")
+                    || permission.equals("android.permission.FOREGROUND_SERVICE_HEALTH")
+                    || permission.equals("android.permission.FOREGROUND_SERVICE_DATA_SYNC")
+                    || permission.equals("android.permission.FOREGROUND_SERVICE_SPECIAL_USE")
+                    || permission.equals("android.permission.FOREGROUND_SERVICE_SYSTEM_EXEMPTED")
+                    || permission.equals("android.permission.FOREGROUND_SERVICE_PHONE_CALL")
+                    || permission.equals("android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE");
         }
-
-        return permission.equals("android.permission.READ_MEDIA_AUDIO_USER_SELECTED")
-                || permission.equals("android.permission.READ_MEDIA_VIDEO_USER_SELECTED")
-                || permission.equals("android.permission.READ_MEDIA_IMAGES_USER_SELECTED")
-                || permission.equals("android.permission.READ_MEDIA_VISUAL_USER_SELECTED")
-                || permission.equals("android.permission.READ_MEDIA_AURAL_USER_SELECTED");
-    }
-
-    private static boolean isAudioPermission(String permission) {
-        if (permission == null) return false;
-        return permission.equals(Manifest.permission.RECORD_AUDIO)
-                || permission.equals(Manifest.permission.CAPTURE_AUDIO_OUTPUT)
-                || permission.equals(Manifest.permission.MODIFY_AUDIO_SETTINGS)
-                || permission.equals("android.permission.FOREGROUND_SERVICE_MICROPHONE")
-                || permission.equals("android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION")
-                || permission.equals("android.permission.FOREGROUND_SERVICE_CAMERA")
-                || permission.equals("android.permission.FOREGROUND_SERVICE_LOCATION")
-                || permission.equals("android.permission.FOREGROUND_SERVICE_HEALTH")
-                || permission.equals("android.permission.FOREGROUND_SERVICE_DATA_SYNC")
-                || permission.equals("android.permission.FOREGROUND_SERVICE_SPECIAL_USE")
-                || permission.equals("android.permission.FOREGROUND_SERVICE_SYSTEM_EXEMPTED")
-                || permission.equals("android.permission.FOREGROUND_SERVICE_PHONE_CALL")
-                || permission.equals("android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE");
     }
 }

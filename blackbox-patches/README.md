@@ -62,8 +62,16 @@ Android 17 (API 37), early-startup, and IGG Account sign-in bugs in *Doomsday: L
    - Cloned packages are not registered in the host PackageManager, so IGG's package-name permission
      check could report `INTERNET` as denied. The app then put its login WebView into cache-only mode,
      producing `net::ERR_CACHE_MISS` even though the host had network access.
+   - On Android 14+ `Context.checkPermission` does not call `ActivityManager.checkPermission`; the
+     framework's `PermissionManager.checkPermissionUncached` calls `checkPermissionForDevice` with the
+     virtual uid (10001), which the host does not know. It does not go through `permissionmgr` either.
+   - `IActivityManagerProxy$checkPermission` now also answers `checkPermissionForDevice` (via
+     `@ProxyMethods`), and a new `IPermissionManagerProxy` covers the package-name checks
+     (`checkPermission`/`checkUidPermission`) used by `PackageManager` callers.
+   - `NetworkPermissionCompat.install()` disables the framework permission cache and installs that
+     proxy, so the denial result cannot be cached across the start-up window.
    - The permission hooks and generated `PackageInfo` now report only the declared `INTERNET` permission
-     as granted for the Doomsday clone. Both ActivityManager check paths are covered.
+     as granted for the Doomsday clone.
 
 ## Rebuilding the AAR
 
@@ -76,14 +84,24 @@ blackbox-patches/apply-to-aar.sh
 
 The script needs a JDK (`JAVA_HOME`, or Android Studio's `jbr`), an SDK platform jar (`ANDROID_JAR`,
 otherwise auto-detected from `ANDROID_HOME`/`~/Android/Sdk`) and `zip`. It compiles
-`src/.../IPackageManagerProxy.java` and `hooks/IActivityManagerProxy.java`,
-replaces those classes inside `classes.jar`, repacks the AAR and fails if the `Granting INTERNET`
-marker is missing from the shipped bytecode.
+`src/.../IPackageManagerProxy.java`, `hooks/IActivityManagerProxy.java`,
+`hooks/IPermissionManagerProxy.java` and `hooks/NetworkPermissionCompat.java`, replaces those
+classes inside `classes.jar`, repacks the AAR and fails if the `INTERNET` grant marker is missing
+from the shipped bytecode.
 
 The ActivityManager grant is a single hook class rather than a rebuild of that proxy:
 `src/.../IActivityManagerProxy.java` targets a different engine revision (it imports `BR`-prefixed
 reflection wrappers and overrides `protected` members that are `public` in this AAR), so only its
 `checkPermission` inner class is replaced, which the proxy discovers through `@ProxyMethod`.
+
+Two constraints apply to every replacement hook class:
+- `ClassInvocationStub.injectHook()` binds hooks from `getClass().getDeclaredClasses()` of the
+  **stock** outer class, whose `InnerClasses` table lists only the original inner classes. A new
+  nested class is never scanned, so extra method names must ride on an existing class through
+  `@ProxyMethods` (as `checkPermissionForDevice` does).
+- Hooks must be self-contained. Touching a private field or method of the enclosing class compiles
+  to a synthetic `access$NNN` accessor that the stock outer class does not contain, which fails at
+  runtime with `NoSuchMethodError`.
 
 ## Files
 
@@ -99,6 +117,9 @@ reflection wrappers and overrides `protected` members that are `public` in this 
 | `src/top/niunaijun/blackbox/core/env/AppSystemEnv.java` | allows browser, CustomTabs, GMS, and Honor/Huawei ID packages in `isOpenPackage` |
 | `src/top/niunaijun/blackbox/fake/service/IPackageManagerProxy.java` | hooks activity/service queries and reports the declared `INTERNET` permission granted only for the Doomsday clone |
 | `src/top/niunaijun/blackbox/fake/service/IActivityManagerProxy.java` | guards null app class loaders and grants the Doomsday clone's `INTERNET` check through both ActivityManager permission paths |
+| `hooks/IActivityManagerProxy.java` | replacement `checkPermission` inner class that also answers `checkPermissionForDevice` (Android 14+ path) and keeps the audio/storage grants |
+| `hooks/IPermissionManagerProxy.java` | `permissionmgr` stub granting `INTERNET` on `checkPermission`/`checkUidPermission`/`checkDevicePermission` |
+| `hooks/NetworkPermissionCompat.java` | disables the framework permission cache and installs `IPermissionManagerProxy` in every clone process |
 | `src/top/niunaijun/blackbox/fake/delegate/InnerReceiverDelegate.java` | guards `BlackBoxCore.getApplication()` against `null` in `performReceive` |
 | `src/top/niunaijun/blackbox/fake/delegate/ServiceConnectionDelegate.java` | implements `connected(ComponentName, IBinder, android.app.IBinderSession, boolean)` and forwards via `BRIServiceConnectionSessionO` |
 | `src/black/android/app/IServiceConnectionSessionO.java` | black-reflection interface for 4-arg `IServiceConnection.connected` using `android.app.IBinderSession` |

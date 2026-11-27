@@ -133,6 +133,7 @@ public class IPackageManagerProxy extends BinderInvocationStub {
         @Override
         public Object hook(Object who, Method method, Object[] args) throws Throwable {
             String packageName = (String) args[0];
+
             int flags = MethodParameterUtils.toInt(args[1]);
 
 
@@ -475,18 +476,10 @@ public class IPackageManagerProxy extends BinderInvocationStub {
 
     @ProxyMethod("checkPermission")
     public static class SimpleAudioPermissionHook extends MethodHook {
-        private static boolean sLogged;
-
         @Override
         public Object hook(Object who, Method method, Object[] args) throws Throwable {
             String permission = (String) args[0];
             String packageName = (String) args[1];
-
-            if (!sLogged) {
-                sLogged = true;
-                Slog.e(TAG, "PM checkPermission active: " + permission + " pkg=" + packageName);
-            }
-
 
             if (isAudioPermission(permission)) {
                 Slog.d(TAG, "SimpleAudioPermissionHook: Granting audio permission: " + permission + " to " + packageName);
@@ -500,7 +493,6 @@ public class IPackageManagerProxy extends BinderInvocationStub {
             }
 
             if (isTargetNetworkPermission(permission, packageName)) {
-                Slog.e(TAG, "SimpleAudioPermissionHook: Granting INTERNET to IGG clone");
                 return PackageManager.PERMISSION_GRANTED;
             }
 
@@ -517,18 +509,10 @@ public class IPackageManagerProxy extends BinderInvocationStub {
 
     @ProxyMethod("checkSelfPermission")
     public static class CheckSelfPermission extends MethodHook {
-        private static boolean sLoggedSelf;
-
         @Override
         public Object hook(Object who, Method method, Object[] args) throws Throwable {
             String permission = (String) args[0];
             String packageName = (String) args[1];
-
-            if (!sLoggedSelf) {
-                sLoggedSelf = true;
-                Slog.e(TAG, "PM checkSelfPermission active: " + permission + " pkg=" + packageName);
-            }
-
 
             if (isAudioPermission(permission)) {
                 Slog.d(TAG, "CheckSelfPermission: Granting audio permission: " + permission + " to " + packageName);
@@ -542,7 +526,6 @@ public class IPackageManagerProxy extends BinderInvocationStub {
             }
 
             if (isTargetNetworkPermission(permission, packageName)) {
-                Slog.e(TAG, "CheckSelfPermission: Granting INTERNET to IGG clone");
                 return PackageManager.PERMISSION_GRANTED;
             }
 
