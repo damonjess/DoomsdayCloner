@@ -49,27 +49,14 @@ object AccountManager {
     }
 
     /**
-     * Returns a human-readable warning if the clone would be built from an incomplete source
-     * (e.g. the Play Store copy is split into several APKs but only base.apk gets cloned,
-     * or the merged APK exists but can't be read yet). Null means the source looks fine.
+     * Returns a human-readable warning if there is no usable clone source. Split Play Store
+     * installs are fine now: the patched engine mounts every split APK and extracts native
+     * libraries from split_config.<abi>.apk, so doomsday_merged.apk is optional.
      */
     fun sourceWarning(context: Context): String? {
-        if (findMergedApk() != null) return null
-        if (!hasAllFilesAccess()) {
-            return "Can't look for doomsday_merged.apk in Download until all-files access is granted. " +
-                "Until then the clone is built from the installed game only."
-        }
-        return try {
-            val info = context.packageManager.getApplicationInfo(TARGET_PACKAGE, 0)
-            val splits = info.splitSourceDirs
-            if (splits != null && splits.isNotEmpty()) {
-                "The installed game is split into ${splits.size + 1} APKs. Cloning it directly only copies " +
-                    "the base APK, so assets/libs can be missing and loading can hang. " +
-                    "Put doomsday_merged.apk in Download, then tap Sync on each slot."
-            } else null
-        } catch (_: PackageManager.NameNotFoundException) {
-            null
-        }
+        if (isBaseGameInstalled(context)) return null
+        return "Doomsday: Last Survivors is not installed. Install it from the Play Store " +
+            "(or put doomsday_merged.apk in Download) to set up slots."
     }
 
     fun isBaseGameInstalled(context: Context): Boolean {
@@ -141,7 +128,7 @@ object AccountManager {
     private fun installIntoSlot(userId: Int): Result<Unit> {
         val mergedApk = findMergedApk()
         Log.i(TAG, "Installing into slot $userId from " +
-            (mergedApk?.let { "${it.absolutePath} (${it.length() / (1024 * 1024)} MB)" } ?: "installed package $TARGET_PACKAGE (base APK only)"))
+            (mergedApk?.let { "${it.absolutePath} (${it.length() / (1024 * 1024)} MB)" } ?: "installed package $TARGET_PACKAGE (base + split APKs)"))
         val installResult = if (mergedApk != null) {
             BlackBoxCore.get().installPackageAsUser(mergedApk, userId)
         } else {

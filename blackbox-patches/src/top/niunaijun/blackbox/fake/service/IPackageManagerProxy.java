@@ -18,13 +18,14 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
-import black.android.app.BRActivityThread;
-import black.android.app.BRContextImpl;
-import black.android.app.ContextImpl;
-import black.android.content.pm.BRPackageManager;
+import black.android.app.ActivityThreadContext;
+import black.android.app.ActivityThreadStatic;
+import black.android.app.ContextImplContext;
+import black.android.content.pm.PackageManagerStatic;
 import top.niunaijun.blackbox.BlackBoxCore;
 import top.niunaijun.blackbox.app.BActivityThread;
 import top.niunaijun.blackbox.core.env.AppSystemEnv;
+import top.niunaijun.blackbox.core.system.pm.BPackageManagerService;
 import top.niunaijun.blackbox.fake.FakeCore;
 import top.niunaijun.blackbox.fake.hook.BinderInvocationStub;
 import top.niunaijun.blackbox.fake.hook.MethodHook;
@@ -36,29 +37,30 @@ import top.niunaijun.blackbox.utils.Reflector;
 import top.niunaijun.blackbox.utils.Slog;
 import top.niunaijun.blackbox.utils.compat.BuildCompat;
 import top.niunaijun.blackbox.utils.compat.ParceledListSliceCompat;
+import top.niunaijun.blackreflection.BlackReflection;
 
 
 public class IPackageManagerProxy extends BinderInvocationStub {
     public static final String TAG = "PackageManagerStub";
 
     public IPackageManagerProxy() {
-        super(BRActivityThread.get().sPackageManager().asBinder());
+        super(BlackReflection.create(ActivityThreadStatic.class, null, false).sPackageManager().asBinder());
     }
 
     @Override
-    protected Object getWho() {
-        return BRActivityThread.get().sPackageManager();
+    public Object getWho() {
+        return BlackReflection.create(ActivityThreadStatic.class, null, false).sPackageManager();
     }
 
     @Override
-    protected void inject(Object baseInvocation, Object proxyInvocation) {
-        BRActivityThread.get()._set_sPackageManager(proxyInvocation);
+    public void inject(Object baseInvocation, Object proxyInvocation) {
+        BlackReflection.create(ActivityThreadStatic.class, null, false)._set_sPackageManager(proxyInvocation);
         replaceSystemService("package");
-        Object systemContext = BRActivityThread.get(BlackBoxCore.mainThread()).getSystemContext();
-        BRContextImpl.get(systemContext).getPackageManager();
-        PackageManager packageManager = BRContextImpl.get(systemContext).mPackageManager();
+        Object systemContext = BlackReflection.create(ActivityThreadContext.class, BlackBoxCore.mainThread(), false).getSystemContext();
+        BlackReflection.create(ContextImplContext.class, systemContext, false).getPackageManager();
+        PackageManager packageManager = BlackReflection.create(ContextImplContext.class, systemContext, false).mPackageManager();
         if (packageManager != null) {
-            BRPackageManager.get().disableApplicationInfoCache();
+            BlackReflection.create(PackageManagerStatic.class, null, false).disableApplicationInfoCache();
             try {
                 Reflector.on("android.app.ApplicationPackageManager")
                         .field("mPM")
@@ -75,7 +77,7 @@ public class IPackageManagerProxy extends BinderInvocationStub {
     }
 
     @Override
-    protected void onBindMethod() {
+    public void onBindMethod() {
         super.onBindMethod();
         addMethodHook(new ValueMethodProxy("addOnPermissionsChangeListener", 0));
         addMethodHook(new ValueMethodProxy("removeOnPermissionsChangeListener", 0));
@@ -91,7 +93,7 @@ public class IPackageManagerProxy extends BinderInvocationStub {
     @ProxyMethod("resolveIntent")
     public static class ResolveIntent extends MethodHook {
         @Override
-        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+        public Object hook(Object who, Method method, Object[] args) throws Throwable {
             Intent intent = (Intent) args[0];
             String resolvedType = (String) args[1];
             int flags = MethodParameterUtils.toInt(args[2]);
@@ -106,7 +108,7 @@ public class IPackageManagerProxy extends BinderInvocationStub {
     @ProxyMethod("resolveService")
     public static class ResolveService extends MethodHook {
         @Override
-        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+        public Object hook(Object who, Method method, Object[] args) throws Throwable {
             Intent intent = (Intent) args[0];
             String resolvedType = (String) args[1];
             int flags = MethodParameterUtils.toInt(args[2]);
@@ -121,7 +123,7 @@ public class IPackageManagerProxy extends BinderInvocationStub {
     @ProxyMethod("setComponentEnabledSetting")
     public static class SetComponentEnabledSetting extends MethodHook {
         @Override
-        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+        public Object hook(Object who, Method method, Object[] args) throws Throwable {
             return 0;
         }
     }
@@ -129,7 +131,7 @@ public class IPackageManagerProxy extends BinderInvocationStub {
     @ProxyMethod("getPackageInfo")
     public static class GetPackageInfo extends MethodHook {
         @Override
-        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+        public Object hook(Object who, Method method, Object[] args) throws Throwable {
             String packageName = (String) args[0];
             int flags = MethodParameterUtils.toInt(args[1]);
 
@@ -183,7 +185,7 @@ public class IPackageManagerProxy extends BinderInvocationStub {
     @ProxyMethod("getPackageUid")
     public static class GetPackageUid extends MethodHook {
         @Override
-        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+        public Object hook(Object who, Method method, Object[] args) throws Throwable {
             MethodParameterUtils.replaceFirstAppPkg(args);
             return method.invoke(who, args);
         }
@@ -192,7 +194,7 @@ public class IPackageManagerProxy extends BinderInvocationStub {
     @ProxyMethod("getProviderInfo")
     public static class GetProviderInfo extends MethodHook {
         @Override
-        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+        public Object hook(Object who, Method method, Object[] args) throws Throwable {
             ComponentName componentName = (ComponentName) args[0];
             int flags = MethodParameterUtils.toInt(args[1]);
             ProviderInfo providerInfo = BlackBoxCore.getBPackageManager().getProviderInfo(componentName, flags, BlackBoxCore.getUserId());
@@ -208,7 +210,7 @@ public class IPackageManagerProxy extends BinderInvocationStub {
     @ProxyMethod("getReceiverInfo")
     public static class GetReceiverInfo extends MethodHook {
         @Override
-        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+        public Object hook(Object who, Method method, Object[] args) throws Throwable {
             ComponentName componentName = (ComponentName) args[0];
             int flags = MethodParameterUtils.toInt(args[1]);
             ActivityInfo receiverInfo = BlackBoxCore.getBPackageManager().getReceiverInfo(componentName, flags, BlackBoxCore.getUserId());
@@ -224,7 +226,7 @@ public class IPackageManagerProxy extends BinderInvocationStub {
     @ProxyMethod("getActivityInfo")
     public static class GetActivityInfo extends MethodHook {
         @Override
-        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+        public Object hook(Object who, Method method, Object[] args) throws Throwable {
             ComponentName componentName = (ComponentName) args[0];
             int flags = MethodParameterUtils.toInt(args[1]);
             ActivityInfo activityInfo = BlackBoxCore.getBPackageManager().getActivityInfo(componentName, flags, BlackBoxCore.getUserId());
@@ -241,7 +243,7 @@ public class IPackageManagerProxy extends BinderInvocationStub {
     public static class GetServiceInfo extends MethodHook {
 
         @Override
-        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+        public Object hook(Object who, Method method, Object[] args) throws Throwable {
             ComponentName componentName = (ComponentName) args[0];
             int flags = MethodParameterUtils.toInt(args[1]);
             ServiceInfo serviceInfo = BlackBoxCore.getBPackageManager().getServiceInfo(componentName, flags, BlackBoxCore.getUserId());
@@ -258,7 +260,7 @@ public class IPackageManagerProxy extends BinderInvocationStub {
     public static class GetInstalledApplications extends MethodHook {
 
         @Override
-        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+        public Object hook(Object who, Method method, Object[] args) throws Throwable {
             int flags = MethodParameterUtils.toInt(args[0]);
             List<ApplicationInfo> installedApplications = BlackBoxCore.getBPackageManager().getInstalledApplications(flags, BlackBoxCore.getUserId());
             return ParceledListSliceCompat.create(method, installedApplications);
@@ -269,7 +271,7 @@ public class IPackageManagerProxy extends BinderInvocationStub {
     public static class GetInstalledPackages extends MethodHook {
 
         @Override
-        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+        public Object hook(Object who, Method method, Object[] args) throws Throwable {
             int flags = MethodParameterUtils.toInt(args[0]);
             List<PackageInfo> installedPackages = BlackBoxCore.getBPackageManager().getInstalledPackages(flags, BlackBoxCore.getUserId());
             return ParceledListSliceCompat.create(method, installedPackages);
@@ -279,7 +281,7 @@ public class IPackageManagerProxy extends BinderInvocationStub {
     @ProxyMethod("getApplicationInfo")
     public static class GetApplicationInfo extends MethodHook {
         @Override
-        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+        public Object hook(Object who, Method method, Object[] args) throws Throwable {
             String packageName = (String) args[0];
 
             int flags = MethodParameterUtils.toInt(args[1]);
@@ -300,7 +302,7 @@ public class IPackageManagerProxy extends BinderInvocationStub {
     @ProxyMethod("queryContentProviders")
     public static class QueryContentProviders extends MethodHook {
         @Override
-        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+        public Object hook(Object who, Method method, Object[] args) throws Throwable {
             int flags = MethodParameterUtils.toInt(args[2]);
             List<ProviderInfo> providers = BlackBoxCore.getBPackageManager().
                     queryContentProviders(BlackBoxCore.getAppProcessName(), BlackBoxCore.getBUid(), flags, BlackBoxCore.getUserId());
@@ -308,19 +310,80 @@ public class IPackageManagerProxy extends BinderInvocationStub {
         }
     }
 
+    @ProxyMethod("queryIntentActivities")
+    public static class QueryIntentActivities extends MethodHook {
+        @Override
+        public Object hook(Object who, Method method, Object[] args) throws Throwable {
+            Intent intent = MethodParameterUtils.getFirstParam(args, Intent.class);
+            String type = MethodParameterUtils.getFirstParam(args, String.class);
+            int flags = MethodParameterUtils.toInt(args[2]);
+            List<ResolveInfo> resolves = BlackBoxCore.getBPackageManager().queryIntentActivities(intent, flags, type, BActivityThread.getUserId());
+            if (resolves == null) {
+                resolves = new ArrayList<>();
+            } else {
+                resolves = new ArrayList<>(resolves);
+            }
+            if (resolves.isEmpty()) {
+                try {
+                    Object hostResult = method.invoke(who, args);
+                    if (hostResult != null) {
+                        return hostResult;
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+            if (BuildCompat.isN()) {
+                return ParceledListSliceCompat.create(method, resolves);
+            }
+            return resolves;
+        }
+    }
+
+    @ProxyMethod("queryIntentServices")
+    public static class QueryIntentServices extends MethodHook {
+        @Override
+        public Object hook(Object who, Method method, Object[] args) throws Throwable {
+            Intent intent = MethodParameterUtils.getFirstParam(args, Intent.class);
+            int flags = MethodParameterUtils.toInt(args[2]);
+            List<ResolveInfo> resolves = null;
+            try {
+                resolves = BPackageManagerService.get().queryIntentServices(intent, flags, BActivityThread.getUserId());
+            } catch (Throwable ignored) {
+            }
+            if (resolves == null) {
+                resolves = new ArrayList<>();
+            } else {
+                resolves = new ArrayList<>(resolves);
+            }
+            if (resolves.isEmpty()) {
+                try {
+                    Object hostResult = method.invoke(who, args);
+                    if (hostResult != null) {
+                        return hostResult;
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+            if (BuildCompat.isN()) {
+                return ParceledListSliceCompat.create(method, resolves);
+            }
+            return resolves;
+        }
+    }
+
     @ProxyMethod("queryIntentReceivers")
     public static class QueryBroadcastReceivers extends MethodHook {
         @Override
-        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+        public Object hook(Object who, Method method, Object[] args) throws Throwable {
             Intent intent = MethodParameterUtils.getFirstParam(args, Intent.class);
             String type = MethodParameterUtils.getFirstParam(args, String.class);
-            Integer flags = MethodParameterUtils.getFirstParam(args, Integer.class);
+            int flags = MethodParameterUtils.toInt(args[2]);
             List<ResolveInfo> resolves = BlackBoxCore.getBPackageManager().queryBroadcastReceivers(intent, flags, type, BActivityThread.getUserId());
             Slog.d(TAG, "queryIntentReceivers: " + resolves);
 
 
             if (BuildCompat.isN()) {
-                return ParceledListSliceCompat.create(resolves);
+                return ParceledListSliceCompat.create(method, resolves);
             }
 
 
@@ -331,7 +394,7 @@ public class IPackageManagerProxy extends BinderInvocationStub {
     @ProxyMethod("resolveContentProvider")
     public static class ResolveContentProvider extends MethodHook {
         @Override
-        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+        public Object hook(Object who, Method method, Object[] args) throws Throwable {
             String authority = (String) args[0];
             int flags = MethodParameterUtils.toInt(args[1]);
             ProviderInfo providerInfo = BlackBoxCore.getBPackageManager().resolveContentProvider(authority, flags, BActivityThread.getUserId());
@@ -345,7 +408,7 @@ public class IPackageManagerProxy extends BinderInvocationStub {
     @ProxyMethod("canRequestPackageInstalls")
     public static class CanRequestPackageInstalls extends MethodHook {
         @Override
-        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+        public Object hook(Object who, Method method, Object[] args) throws Throwable {
             MethodParameterUtils.replaceFirstAppPkg(args);
             return method.invoke(who, args);
         }
@@ -354,7 +417,7 @@ public class IPackageManagerProxy extends BinderInvocationStub {
     @ProxyMethod("getPackagesForUid")
     public static class GetPackagesForUid extends MethodHook {
         @Override
-        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+        public Object hook(Object who, Method method, Object[] args) throws Throwable {
             int uid = (Integer) args[0];
             if (uid == BlackBoxCore.getHostUid()) {
                 args[0] = BActivityThread.getBUid();
@@ -369,7 +432,7 @@ public class IPackageManagerProxy extends BinderInvocationStub {
     @ProxyMethod("getInstallerPackageName")
     public static class GetInstallerPackageName extends MethodHook {
         @Override
-        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+        public Object hook(Object who, Method method, Object[] args) throws Throwable {
 
             return "com.android.vending";
         }
@@ -378,7 +441,7 @@ public class IPackageManagerProxy extends BinderInvocationStub {
     @ProxyMethod("getSharedLibraries")
     public static class GetSharedLibraries extends MethodHook {
         @Override
-        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+        public Object hook(Object who, Method method, Object[] args) throws Throwable {
 
             return ParceledListSliceCompat.create(new ArrayList<>());
         }
@@ -387,7 +450,7 @@ public class IPackageManagerProxy extends BinderInvocationStub {
     @ProxyMethod("getComponentEnabledSetting")
     public static class getComponentEnabledSetting extends MethodHook {
         @Override
-        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+        public Object hook(Object who, Method method, Object[] args) throws Throwable {
             ComponentName componentName = (ComponentName) args[0];
             String packageName = componentName.getPackageName();
             ApplicationInfo applicationInfo = BlackBoxCore.getBPackageManager().getApplicationInfo(packageName,0, BActivityThread.getUserId());
@@ -412,10 +475,17 @@ public class IPackageManagerProxy extends BinderInvocationStub {
 
     @ProxyMethod("checkPermission")
     public static class SimpleAudioPermissionHook extends MethodHook {
+        private static boolean sLogged;
+
         @Override
-        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+        public Object hook(Object who, Method method, Object[] args) throws Throwable {
             String permission = (String) args[0];
             String packageName = (String) args[1];
+
+            if (!sLogged) {
+                sLogged = true;
+                Slog.e(TAG, "PM checkPermission active: " + permission + " pkg=" + packageName);
+            }
 
 
             if (isAudioPermission(permission)) {
@@ -430,7 +500,7 @@ public class IPackageManagerProxy extends BinderInvocationStub {
             }
 
             if (isTargetNetworkPermission(permission, packageName)) {
-                Slog.d(TAG, "SimpleAudioPermissionHook: Granting INTERNET to IGG clone");
+                Slog.e(TAG, "SimpleAudioPermissionHook: Granting INTERNET to IGG clone");
                 return PackageManager.PERMISSION_GRANTED;
             }
 
@@ -447,10 +517,17 @@ public class IPackageManagerProxy extends BinderInvocationStub {
 
     @ProxyMethod("checkSelfPermission")
     public static class CheckSelfPermission extends MethodHook {
+        private static boolean sLoggedSelf;
+
         @Override
-        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+        public Object hook(Object who, Method method, Object[] args) throws Throwable {
             String permission = (String) args[0];
             String packageName = (String) args[1];
+
+            if (!sLoggedSelf) {
+                sLoggedSelf = true;
+                Slog.e(TAG, "PM checkSelfPermission active: " + permission + " pkg=" + packageName);
+            }
 
 
             if (isAudioPermission(permission)) {
@@ -465,7 +542,7 @@ public class IPackageManagerProxy extends BinderInvocationStub {
             }
 
             if (isTargetNetworkPermission(permission, packageName)) {
-                Slog.d(TAG, "CheckSelfPermission: Granting INTERNET to IGG clone");
+                Slog.e(TAG, "CheckSelfPermission: Granting INTERNET to IGG clone");
                 return PackageManager.PERMISSION_GRANTED;
             }
 
@@ -483,7 +560,7 @@ public class IPackageManagerProxy extends BinderInvocationStub {
     @ProxyMethod("shouldShowRequestPermissionRationale")
     public static class ShouldShowRequestPermissionRationale extends MethodHook {
         @Override
-        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+        public Object hook(Object who, Method method, Object[] args) throws Throwable {
             String permission = (String) args[0];
             String packageName = (String) args[1];
 
@@ -513,7 +590,7 @@ public class IPackageManagerProxy extends BinderInvocationStub {
     @ProxyMethod("requestPermissions")
     public static class RequestPermissions extends MethodHook {
         @Override
-        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+        public Object hook(Object who, Method method, Object[] args) throws Throwable {
             String[] permissions = (String[]) args[0];
             String packageName = (String) args[1];
 
@@ -530,7 +607,7 @@ public class IPackageManagerProxy extends BinderInvocationStub {
     @ProxyMethod("getDrawable")
     public static class DisableIconLoading extends MethodHook {
         @Override
-        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+        public Object hook(Object who, Method method, Object[] args) throws Throwable {
 
             Slog.d(TAG, "Blocking icon loading to prevent resource errors");
             return null;
@@ -615,7 +692,7 @@ public class IPackageManagerProxy extends BinderInvocationStub {
     @ProxyMethod("setSplashScreenTheme")
     public static class SetSplashScreenTheme extends MethodHook {
         @Override
-        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+        public Object hook(Object who, Method method, Object[] args) throws Throwable {
 
 
 
@@ -702,7 +779,7 @@ public class IPackageManagerProxy extends BinderInvocationStub {
         }
 
         @Override
-        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+        public Object hook(Object who, Method method, Object[] args) throws Throwable {
             String methodName = method.getName();
 
 
