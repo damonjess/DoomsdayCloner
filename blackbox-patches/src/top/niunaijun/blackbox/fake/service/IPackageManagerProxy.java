@@ -147,7 +147,9 @@ public class IPackageManagerProxy extends BinderInvocationStub {
                         if (perm != null && (perm.equals(android.Manifest.permission.RECORD_AUDIO)
                                 || perm.equals("android.permission.FOREGROUND_SERVICE_MICROPHONE")
                                 || perm.equals(android.Manifest.permission.MODIFY_AUDIO_SETTINGS)
-                                || perm.equals(android.Manifest.permission.CAPTURE_AUDIO_OUTPUT))) {
+                                || perm.equals(android.Manifest.permission.CAPTURE_AUDIO_OUTPUT)
+                                || ("com.igg.android.doomsdaylastsurvivors".equals(packageInfo.packageName)
+                                && android.Manifest.permission.INTERNET.equals(perm)))) {
                             packageInfo.requestedPermissionsFlags[i] |= PackageInfo.REQUESTED_PERMISSION_GRANTED;
                         }
                     }
@@ -427,6 +429,11 @@ public class IPackageManagerProxy extends BinderInvocationStub {
                 return PackageManager.PERMISSION_GRANTED;
             }
 
+            if (isTargetNetworkPermission(permission, packageName)) {
+                Slog.d(TAG, "SimpleAudioPermissionHook: Granting INTERNET to IGG clone");
+                return PackageManager.PERMISSION_GRANTED;
+            }
+
 
             if (isNotificationOrXiaomiPermission(permission)) {
                 Slog.d(TAG, "SimpleAudioPermissionHook: Granting notification/Xiaomi permission: " + permission + " to " + packageName);
@@ -454,6 +461,11 @@ public class IPackageManagerProxy extends BinderInvocationStub {
 
             if (isStorageOrMediaPermission(permission)) {
                 Slog.d(TAG, "CheckSelfPermission: Granting storage/media permission: " + permission + " to " + packageName);
+                return PackageManager.PERMISSION_GRANTED;
+            }
+
+            if (isTargetNetworkPermission(permission, packageName)) {
+                Slog.d(TAG, "CheckSelfPermission: Granting INTERNET to IGG clone");
                 return PackageManager.PERMISSION_GRANTED;
             }
 
@@ -525,6 +537,11 @@ public class IPackageManagerProxy extends BinderInvocationStub {
         }
     }
 
+
+    private static boolean isTargetNetworkPermission(String permission, String packageName) {
+        return "com.igg.android.doomsdaylastsurvivors".equals(packageName)
+                && android.Manifest.permission.INTERNET.equals(permission);
+    }
 
     private static boolean isStorageOrMediaPermission(String permission) {
         if (permission == null) return false;

@@ -781,6 +781,10 @@ public class IActivityManagerProxy extends ClassInvocationStub {
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
             MethodParameterUtils.replaceLastUid(args);
             String permission = (String) args[0];
+            if (isTargetInternetPermission(permission)) {
+                Slog.d(TAG, "ActivityManager checkPermission: Granting INTERNET to IGG clone");
+                return PackageManager.PERMISSION_GRANTED;
+            }
             if (permission.equals(Manifest.permission.ACCOUNT_MANAGER)
                     || permission.equals(Manifest.permission.SEND_SMS)) {
                 return PackageManager.PERMISSION_GRANTED;
@@ -802,6 +806,24 @@ public class IActivityManagerProxy extends ClassInvocationStub {
         }
     }
 
+
+    @ProxyMethod("checkPermissionForDevice")
+    public static class CheckPermissionForDevice extends MethodHook {
+        @Override
+        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+            String permission = (String) args[0];
+            if (isTargetInternetPermission(permission)) {
+                Slog.d(TAG, "ActivityManager checkPermissionForDevice: Granting INTERNET to IGG clone");
+                return PackageManager.PERMISSION_GRANTED;
+            }
+            return method.invoke(who, args);
+        }
+    }
+
+    private static boolean isTargetInternetPermission(String permission) {
+        return Manifest.permission.INTERNET.equals(permission)
+                && "com.igg.android.doomsdaylastsurvivors".equals(BActivityThread.getAppPackageName());
+    }
 
     private static boolean isAudioPermission(String permission) {
         if (permission == null) return false;
