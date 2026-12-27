@@ -73,6 +73,27 @@ Android 17 (API 37), early-startup, and IGG Account sign-in bugs in *Doomsday: L
    - The permission hooks and generated `PackageInfo` now report only the declared `INTERNET` permission
      as granted for the Doomsday clone.
 
+9. **`NullPointerException` in `BPackageManager.getLaunchIntentForPackage` after the host app updates**
+   - Symptom: deployed slots show `Ready · Launch`, but tapping Launch toasts
+     `Attempt to read from field 'java.lang.String android.content.pm.PackageItemInfo.packageName'
+     on a null object reference` in `BPackageManager.getLaunchIntentForPackage(String, int)`.
+   - Cause: when the installed host APK path differs from `pkg.baseCodePath` stored in `package.conf`
+     (for example after a Play Store update of the game), `Settings.updatePackageLP` calls
+     `reInstallBySystem()`, which builds a replacement `BPackage` through `getPackageLPw()` before
+     the package is registered in `mPackages`. The replacement `BPackage.mExtras` therefore points at
+     a temporary `BPackageSettings` with an empty `userState`. After `updatePackageLP` saves the old
+     settings (with the new `pkg`), `mPackages` reports every slot as installed, but
+     `ComponentResolver$ActivityIntentResolver.newResult` reads `owner.mExtras`, gets an empty
+     `userState`, and `PackageManagerCompat.generateActivityInfo` returns `null`. The activity is still
+     put into the resolve list with `activityInfo == null`, and `getLaunchIntentForPackage()` throws
+     on `ResolveInfo.activityInfo.packageName`. The `pkg.mExtras` link stays broken until the next
+     black-process start re-reads the updated `package.conf`.
+   - Fixed in `BPackageManagerService`: after every `mSettings.scanPackage()` (`systemReady()`, the
+     `PACKAGE_ADDED`/`PACKAGE_REMOVED` receiver and `installPackageAsUserLocked()`) `rebindPackageExtras()`
+     sets `ps.pkg.mExtras = ps` for all stored packages. In addition, `queryIntentActivities()` passes its
+     results through `filterResolvedActivities()` so entries with a `null` `activityInfo` are never
+     returned to callers (they then fall through to the fallback path instead of crashing).
+
 ## Rebuilding the AAR
 
 The upstream engine is not checked out in this repository, so `app/libs/Bcore-release.aar` is
@@ -84,17 +105,19 @@ blackbox-patches/apply-to-aar.sh
 
 The script needs a JDK (`JAVA_HOME`, or Android Studio's `jbr`), an SDK platform jar (`ANDROID_JAR`,
 otherwise auto-detected from `ANDROID_HOME`/`~/Android/Sdk`) and `zip`. It compiles
-`src/.../IPackageManagerProxy.java`, `hooks/IActivityManagerProxy.java`,
-`hooks/IPermissionManagerProxy.java` and `hooks/NetworkPermissionCompat.java`, replaces those
-classes inside `classes.jar`, repacks the AAR and fails if the `INTERNET` grant marker is missing
-from the shipped bytecode.
+`src/.../IPackageManagerProxy.java`, `src/.../BPackageManagerService.java`,
+`hooks/IActivityManagerProxy.java`, `hooks/IPermissionManagerProxy.java` and
+`hooks/NetworkPermissionCompat.java`, replaces those classes inside `classes.jar`, repacks the AAR
+and fails if a patch marker (the `INTERNET` grant or the package-extras rebind) is missing from the
+shipped bytecode.
 
 The ActivityManager grant is a single hook class rather than a rebuild of that proxy:
 `src/.../IActivityManagerProxy.java` targets a different engine revision (it imports `BR`-prefixed
 reflection wrappers and overrides `protected` members that are `public` in this AAR), so only its
 `checkPermission` inner class is replaced, which the proxy discovers through `@ProxyMethod`.
 
-Two constraints apply to every replacement hook class:
+Two constraints apply to every replacement **hook** class (the classes discovered by
+`ClassInvocationStub.injectHook()`):
 - `ClassInvocationStub.injectHook()` binds hooks from `getClass().getDeclaredClasses()` of the
   **stock** outer class, whose `InnerClasses` table lists only the original inner classes. A new
   nested class is never scanned, so extra method names must ride on an existing class through
@@ -102,6 +125,10 @@ Two constraints apply to every replacement hook class:
 - Hooks must be self-contained. Touching a private field or method of the enclosing class compiles
   to a synthetic `access$NNN` accessor that the stock outer class does not contain, which fails at
   runtime with `NoSuchMethodError`.
+
+Whole-class service replacements such as `BPackageManagerService` (and its `BPackageManagerService$1`
+receiver) are not scanned as hooks, so they are compiled and swapped together as a pair and may add
+private helpers and synthetic accessors.
 
 ## Files
 
@@ -112,7 +139,7 @@ Two constraints apply to every replacement hook class:
 | `src/top/niunaijun/blackbox/fake/hook/MethodHook.java` | base hook contract |
 | `src/top/niunaijun/blackbox/fake/service/HCallbackProxy.java` | updates both `LaunchActivityItem` and `ActivityClientRecord` (`getLaunchingActivity`) and calls `checkActivityClient()` on Android 12–17; supports `getTransactionItems()` fallback |
 | `src/top/niunaijun/blackbox/fake/service/WebViewProxy.java` | preserves standard WebView User-Agent (removes `" BlackBox"`) and enables 1st/3rd-party cookies for IGG Passport login |
-| `src/top/niunaijun/blackbox/core/system/pm/BPackageManagerService.java` | fixes `queryIntentActivities` when `intent.getPackage() == null` to query `mComponentResolver.queryActivities` |
+| `src/top/niunaijun/blackbox/core/system/pm/BPackageManagerService.java` | fixes `queryIntentActivities` when `intent.getPackage() == null` to query `mComponentResolver.queryActivities`; re-binds `pkg.mExtras` after `Settings.scanPackage()` and filters resolved activities with a null `activityInfo` so launches keep working after an APK update |
 | `src/top/niunaijun/blackbox/core/system/pm/PackageManagerCompat.java` | marks `INTERNET` as granted in generated `PackageInfo` for the Doomsday clone |
 | `src/top/niunaijun/blackbox/core/env/AppSystemEnv.java` | allows browser, CustomTabs, GMS, and Honor/Huawei ID packages in `isOpenPackage` |
 | `src/top/niunaijun/blackbox/fake/service/IPackageManagerProxy.java` | hooks activity/service queries and reports the declared `INTERNET` permission granted only for the Doomsday clone |

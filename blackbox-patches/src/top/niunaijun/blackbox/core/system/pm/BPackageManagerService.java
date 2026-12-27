@@ -59,6 +59,7 @@ public class BPackageManagerService extends IBPackageManagerService.Stub impleme
             if (!TextUtils.isEmpty(action)) {
                 if ("android.intent.action.PACKAGE_ADDED".equals(action) || "android.intent.action.PACKAGE_REMOVED".equals(action)) {
                     mSettings.scanPackage();
+                    rebindPackageExtras();
                 }
             }
         }
@@ -212,11 +213,11 @@ public class BPackageManagerService extends IBPackageManagerService.Stub impleme
                 BPackageSettings bPackageSettings = mPackages.get(pkgName);
                 if (bPackageSettings != null) {
                     BPackage bPackage = bPackageSettings.pkg;
-                    return mComponentResolver.queryActivities(intent, resolvedType, flags, bPackage.activities, userId);
+                    return filterResolvedActivities(mComponentResolver.queryActivities(intent, resolvedType, flags, bPackage.activities, userId));
                 }
                 return Collections.emptyList();
             }
-            return mComponentResolver.queryActivities(intent, resolvedType, flags, userId);
+            return filterResolvedActivities(mComponentResolver.queryActivities(intent, resolvedType, flags, userId));
         }
     }
 
@@ -407,14 +408,9 @@ public class BPackageManagerService extends IBPackageManagerService.Stub impleme
                     BPackage bPackage = bPackageSettings.pkg;
                     res = mComponentResolver.queryActivities(intent, resolvedType, flags, bPackage.activities, userId);
                 }
-                if (res == null || res.size() == 0) {
-                    if (res == null) {
-                        res = new ArrayList<>();
-                    }
-                }
-                return res;
+                return filterResolvedActivities(res);
             }
-            return mComponentResolver.queryActivities(intent, resolvedType, flags, userId);
+            return filterResolvedActivities(mComponentResolver.queryActivities(intent, resolvedType, flags, userId));
         }
     }
 
@@ -653,6 +649,7 @@ public class BPackageManagerService extends IBPackageManagerService.Stub impleme
             mComponentResolver.removeAllComponents(bPackageSettings.pkg);
             mComponentResolver.addAllComponents(bPackageSettings.pkg);
             mSettings.scanPackage(aPackage.packageName);
+            rebindPackageExtras();
             onPackageInstalled(bPackageSettings.pkg.packageName, userId);
             return result;
         } catch (Throwable t) {
@@ -734,9 +731,51 @@ public class BPackageManagerService extends IBPackageManagerService.Stub impleme
         return new ArrayList<>(mPackages.values());
     }
 
+    /**
+     * Re-attaches each stored package to the settings instance that owns it.
+     *
+     * When the host APK has been updated, Settings.scanPackage() replaces BPackageSettings.pkg
+     * through reInstallBySystem(). That replacement BPackage is built by getPackageLPw() before
+     * the package is registered in mPackages, so its mExtras points at a temporary
+     * BPackageSettings whose userState is empty. ComponentResolver reads owner.mExtras to build
+     * ResolveInfo objects, so the stale mExtras makes every activity of the package look like it
+     * is not installed for any user and generateActivityInfo() returns null. The entry is still
+     * added to the resolve list, and BPackageManager.getLaunchIntentForPackage() then throws a
+     * NullPointerException on ResolveInfo.activityInfo.packageName. Re-binding mExtras after a
+     * scan keeps the component resolver in sync with the installed slot state.
+     */
+    private void rebindPackageExtras() {
+        synchronized (mPackages) {
+            for (BPackageSettings ps : mPackages.values()) {
+                if (ps.pkg != null) {
+                    ps.pkg.mExtras = ps;
+                }
+            }
+        }
+    }
+
+    /**
+     * Drops resolved activities without an ActivityInfo (not installed for the queried user), so
+     * callers such as BPackageManager.getLaunchIntentForPackage() never see a ResolveInfo whose
+     * activityInfo is null.
+     */
+    private static List<ResolveInfo> filterResolvedActivities(List<ResolveInfo> list) {
+        if (list == null) {
+            return new ArrayList<>();
+        }
+        List<ResolveInfo> filtered = new ArrayList<>(list.size());
+        for (ResolveInfo ri : list) {
+            if (ri != null && ri.activityInfo != null) {
+                filtered.add(ri);
+            }
+        }
+        return filtered.size() == list.size() ? list : filtered;
+    }
+
     @Override
     public void systemReady() {
         mSettings.scanPackage();
+        rebindPackageExtras();
         for (BPackageSettings value : mPackages.values()) {
             mComponentResolver.removeAllComponents(value.pkg);
             mComponentResolver.addAllComponents(value.pkg);

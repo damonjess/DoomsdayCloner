@@ -48,49 +48,63 @@ echo "aar:         $AAR"
 unzip -q "$AAR" -d "$WORK/aar"
 [ -f "$WORK/aar/classes.jar" ] || { echo "error: AAR has no classes.jar" >&2; exit 1; }
 
-# 1. Compile the full replacement proxies against the prebuilt engine and the platform jar.
+# 1. Compile the replacement classes against the prebuilt engine and the platform jar.
 "$JAVAC" -source 8 -target 8 -nowarn -bootclasspath "$ANDROID_JAR" \
     -cp "$WORK/aar/classes.jar" -d "$WORK/out" \
     "$ROOT/blackbox-patches/src/top/niunaijun/blackbox/fake/service/IPackageManagerProxy.java" \
     "$ROOT/blackbox-patches/hooks/IActivityManagerProxy.java" \
     "$ROOT/blackbox-patches/hooks/IPermissionManagerProxy.java" \
-    "$ROOT/blackbox-patches/hooks/NetworkPermissionCompat.java"
+    "$ROOT/blackbox-patches/hooks/NetworkPermissionCompat.java" \
+    "$ROOT/blackbox-patches/src/top/niunaijun/blackbox/core/system/pm/BPackageManagerService.java"
 
 # 2. Swap in the new classes. The ActivityManager hook is a single inner class the proxy
 #    discovers through @ProxyMethod, so the rest of that proxy stays exactly as shipped.
+#    BPackageManagerService is replaced with its two classes (the BroadcastReceiver inner class
+#    calls the synthetic access$000 of the replacement class).
 SERVICE=top/niunaijun/blackbox/fake/service
+PM=top/niunaijun/blackbox/core/system/pm
 (cd "$WORK/aar" && zip -q -d classes.jar \
     "$SERVICE/IPackageManagerProxy*.class" \
     "$SERVICE/IActivityManagerProxy\$checkPermission.class" \
     "$SERVICE/IPermissionManagerProxy*.class" \
-    "$SERVICE/NetworkPermissionCompat.class")
+    "$SERVICE/NetworkPermissionCompat.class" \
+    "$PM/BPackageManagerService*.class")
 # zip's own wildcard handling silently skips names, so pass the compiled classes explicitly.
-(cd "$WORK/out" && find "$SERVICE" -maxdepth 1 \
+(cd "$WORK/out" && { find "$SERVICE" -maxdepth 1 \
     \( -name 'IPackageManagerProxy*.class' \
        -o -name 'IActivityManagerProxy\$checkPermission.class' \
        -o -name 'IPermissionManagerProxy*.class' \
        -o -name 'NetworkPermissionCompat.class' \) \
-    -print | zip -q "$WORK/aar/classes.jar" -@)
+    -print; find "$PM" -maxdepth 1 -name 'BPackageManagerService*.class' -print; } \
+    | zip -q "$WORK/aar/classes.jar" -@)
 
 # 3. Repack the AAR around the patched classes.jar.
 (cd "$WORK/aar" && zip -q -r -X "$WORK/patched.aar" .)
 cp "$WORK/patched.aar" "$AAR"
 
-# 4. Fail loudly if the marker strings are missing from the shipped bytecode.
+# 4. Fail loudly if the marker strings are missing from the shipped bytecode or if a failed
+#    wildcard delete left duplicate entries (zip would read only one of them silently).
 unzip -p "$AAR" classes.jar > "$WORK/verify.jar"
+dupes=$(unzip -Z1 "$WORK/verify.jar" | sort | uniq -d)
+if [ -n "$dupes" ]; then
+    echo "error: duplicate entries in classes.jar: $dupes" >&2
+    exit 1
+fi
 verify_marker() {
     local class=$1 marker=$2 found
     # Capture first: grep -q would exit early and pipefail would turn that SIGPIPE into a failure.
-    found=$(unzip -p "$WORK/verify.jar" "$SERVICE/$class" | strings)
+    found=$(unzip -p "$WORK/verify.jar" "$class" | strings)
     case "$found" in
         *"$marker"*) ;;
-        *) echo "error: $class does not contain the INTERNET grant ($marker)" >&2; exit 1 ;;
+        *) echo "error: $class does not contain expected marker ($marker)" >&2; exit 1 ;;
     esac
 }
-verify_marker "IPackageManagerProxy.class" "isTargetNetworkPermission"
-verify_marker "IPackageManagerProxy\$CheckSelfPermission.class" "access\$000"
-verify_marker "IActivityManagerProxy\$checkPermission.class" "INTERNET"
-verify_marker "IPermissionManagerProxy\$CheckPermission.class" "checkPermission"
-verify_marker "IPermissionManagerProxy.class" "android.permission.INTERNET"
+verify_marker "$SERVICE/IPackageManagerProxy.class" "isTargetNetworkPermission"
+verify_marker "$SERVICE/IPackageManagerProxy\$CheckSelfPermission.class" "access\$000"
+verify_marker "$SERVICE/IActivityManagerProxy\$checkPermission.class" "INTERNET"
+verify_marker "$SERVICE/IPermissionManagerProxy\$CheckPermission.class" "checkPermission"
+verify_marker "$SERVICE/IPermissionManagerProxy.class" "android.permission.INTERNET"
+verify_marker "$PM/BPackageManagerService.class" "rebindPackageExtras"
+verify_marker "$PM/BPackageManagerService.class" "filterResolvedActivities"
 
 echo "patched $AAR ($(stat -c %s "$AAR") bytes)"
